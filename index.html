@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070b14">
+  <title>SOMBRA: Distrito Zero</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#070b14;color:#eef4ff;font-family:Inter,system-ui,sans-serif}
+    canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+    #hud{position:fixed;inset:0;pointer-events:none}
+    .topbar{display:flex;justify-content:space-between;padding:26px 32px}
+    .brand{font-size:11px;letter-spacing:.22em;color:#9fb6d8;font-weight:700}
+    .brand strong{display:block;color:#f3f7ff;font-size:19px;letter-spacing:.12em;margin-top:5px}
+    .objective{text-align:right;color:#b7c8df;font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+    .objective strong{display:block;color:#f3f7ff;font-size:16px;margin-top:7px;letter-spacing:.04em}
+    #health{display:flex;gap:7px;margin-top:10px}.heart{width:23px;height:7px;background:#5de1de;box-shadow:0 0 12px #46d5df88;border-radius:6px}.heart.off{background:#344152;box-shadow:none}
+    .bottom{position:absolute;bottom:25px;left:32px;color:#a7b6cb;font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+    .bottom span{color:#eef4ff;margin-right:15px}#pulseStatus{position:absolute;bottom:25px;right:32px;font-size:10px;letter-spacing:.12em;color:#9fb6d8}#pulseStatus b{color:#6cf4e8}
+    #crosshair{position:absolute;left:50%;top:50%;width:8px;height:8px;border:1px solid #d5faff;border-radius:50%;opacity:.7;transform:translate(-50%,-50%)}
+    #toast{position:absolute;top:18%;left:50%;transform:translateX(-50%);color:#aefcf0;letter-spacing:.18em;font-size:11px;opacity:0;transition:opacity .25s;text-shadow:0 0 14px #4bdccc;white-space:nowrap}
+    #overlay{position:fixed;inset:0;z-index:3;display:grid;place-items:center;padding:24px;background:linear-gradient(90deg,#070b14ed,#070b1477 60%,#070b14aa)}
+    #panel{width:min(520px,100%)}.eyebrow{color:#62e5df;letter-spacing:.24em;font-size:10px;font-weight:700}
+    h1{font-size:clamp(42px,8vw,78px);line-height:.9;letter-spacing:-.055em;margin:17px 0}
+    h1 em{color:#6eece1;font-style:normal}#message{color:#b4c1d5;line-height:1.65;max-width:430px;font-size:14px}
+    .keys{display:flex;flex-wrap:wrap;gap:9px;margin:24px 0 28px;color:#bdc9d9;font-size:10px}
+    .keys span{border:1px solid #304055;background:#101927bb;padding:8px 10px;border-radius:5px}.keys b{color:#f3f7ff;margin-right:5px}
+    button{cursor:pointer;border:0;background:#68e9df;color:#071014;font:inherit;letter-spacing:.14em;font-weight:800;font-size:10px;padding:15px 23px;border-radius:3px;box-shadow:0 0 28px #53d9ce44}
+    button:hover{background:#a0fff2;transform:translateY(-1px)}.small{color:#73839a;font-size:9px;margin-top:15px;letter-spacing:.07em}
+    @media(max-width:600px){.topbar{padding:18px}.bottom{left:18px;bottom:18px}#pulseStatus{right:18px;bottom:18px}.objective{font-size:9px}.objective strong{font-size:13px}.brand strong{font-size:16px}}
+  </style>
+</head>
+<body>
+  <div id="hud" aria-hidden="true">
+    <div class="topbar"><div class="brand">OPERAÇÃO NOTURNA<strong>SOMBRA <span style="color:#67e7df">/</span> DISTRITO ZERO</strong><div id="health"></div></div><div class="objective">Fragmentos de dados<strong id="count">0 / 3</strong></div></div>
+    <div id="crosshair"></div><div id="toast"></div>
+    <div class="bottom"><span>WASD</span> mover <span>MOUSE</span> olhar <span>ESPAÇO</span> salto / pulso <span>SHIFT</span> planar</div>
+    <div id="pulseStatus">PULSO: <b>PRONTO</b></div>
+  </div>
+  <div id="overlay"><main id="panel">
+    <div class="eyebrow">UMA AVENTURA 3D ORIGINAL</div><h1 id="title">A cidade<br>não <em>dorme.</em></h1>
+    <p id="message">Infiltre-se no telhado do Distrito Zero, recupere os três fragmentos de dados e alcance o ponto de extração. Evite os drones — ou desative-os com seu pulso eletromagnético.</p>
+    <div class="keys"><span><b>WASD</b> mover</span><span><b>MOUSE</b> olhar</span><span><b>ESPAÇO</b> salto / pulso</span><span><b>SHIFT</b> planar</span></div>
+    <button id="start">INICIAR MISSÃO</button><div class="small">Jogo original • funciona direto no navegador, sem instalações</div>
+  </main></div>
+  <script>
+    const canvas=document.createElement('canvas');document.body.prepend(canvas);
+    const gl=canvas.getContext('webgl',{antialias:true,alpha:false});
+    if(!gl){document.querySelector('#message').textContent='Este navegador não oferece suporte a WebGL, necessário para renderizar o jogo 3D.';throw new Error('WebGL indisponível');}
+    const vs=`attribute vec3 position;attribute vec3 normal;uniform mat4 model;uniform mat4 vp;varying vec3 wp;varying vec3 wn;void main(){vec4 p=model*vec4(position,1.);wp=p.xyz;wn=normalize(mat3(model)*normal);gl_Position=vp*p;}`;
+    const fs=`precision mediump float;uniform vec3 tint;uniform vec3 camera;varying vec3 wp;varying vec3 wn;void main(){float d=max(dot(normalize(wn),normalize(vec3(-.45,.82,.36))),0.);float l=.38+d*.72;float fog=smoothstep(48.,125.,distance(camera,wp));vec3 c=mix(tint*l,vec3(.025,.04,.075),fog);gl_FragColor=vec4(c,1.);}`;
+    function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
+    const program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vs));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+    gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);gl.clearColor(.025,.04,.075,1);
+    const loc={p:gl.getAttribLocation(program,'position'),n:gl.getAttribLocation(program,'normal'),model:gl.getUniformLocation(program,'model'),vp:gl.getUniformLocation(program,'vp'),tint:gl.getUniformLocation(program,'tint'),camera:gl.getUniformLocation(program,'camera')};
+    function geometry(v,n,ix){const vb=gl.createBuffer(),nb=gl.createBuffer(),ib=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW);gl.bindBuffer(gl.ARRAY_BUFFER,nb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(n),gl.STATIC_DRAW);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(ix),gl.STATIC_DRAW);return{vb,nb,ib,count:ix.length};}
+    function cube(){const v=[],n=[],ix=[];const faces=[[[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1],[0,0,1]],[[1,-1,-1],[-1,-1,-1],[-1,1,-1],[1,1,-1],[0,0,-1]],[[1,-1,1],[1,-1,-1],[1,1,-1],[1,1,1],[1,0,0]],[[-1,-1,-1],[-1,-1,1],[-1,1,1],[-1,1,-1],[-1,0,0]],[[-1,1,1],[1,1,1],[1,1,-1],[-1,1,-1],[0,1,0]],[[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1],[0,-1,0]]];for(const f of faces){const s=v.length/3;for(let i=0;i<4;i++){v.push(...f[i]);n.push(...f[4]);}ix.push(s,s+1,s+2,s,s+2,s+3);}return geometry(v,n,ix);}
+    function sphere(rows=10,cols=14){const v=[],n=[],ix=[];for(let y=0;y<=rows;y++){const p=y/rows*Math.PI;for(let x=0;x<=cols;x++){const t=x/cols*Math.PI*2,a=Math.sin(p)*Math.cos(t),b=Math.cos(p),c=Math.sin(p)*Math.sin(t);v.push(a,b,c);n.push(a,b,c);}}for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const a=y*(cols+1)+x,b=a+cols+1;ix.push(a,b,a+1,b,b+1,a+1);}return geometry(v,n,ix);}
+    function ring(segs=24,tubes=6){const v=[],n=[],ix=[];for(let i=0;i<=segs;i++){const u=i/segs*Math.PI*2;for(let j=0;j<=tubes;j++){const t=j/tubes*Math.PI*2,r=1+.07*Math.cos(t);v.push(r*Math.cos(u),.07*Math.sin(t),r*Math.sin(u));n.push(Math.cos(t)*Math.cos(u),Math.sin(t),Math.cos(t)*Math.sin(u));}}for(let i=0;i<segs;i++)for(let j=0;j<tubes;j++){const a=i*(tubes+1)+j,b=a+tubes+1;ix.push(a,b,a+1,b,b+1,a+1);}return geometry(v,n,ix);}
+    const geo={box:cube(),sphere:sphere(),ring:ring()},objects=[];
+    const C={roof:[.10,.14,.20],wall:[.13,.18,.24],trim:[.31,.39,.49],glass:[.08,.17,.23],cyan:[.16,.94,.87],hero:[.055,.075,.105],hood:[.16,.22,.29],red:[.92,.17,.15]};
+    function add(shape,color,pos,scale,rot=0){objects.push({shape,color,pos,scale,rot});}
+    add('box',C.roof,[0,-.8,0],[47,.75,47]);
+    for(let i=-22;i<=22;i+=2)add('box',[.12,.19,.25],[i,-.02,0],[.018,.015,46]);
+    for(const [x,z,sx,sz] of [[0,-46,94,1],[0,46,94,1],[-46,0,1,94],[46,0,1,94]]){add('box',C.wall,[x,.1,z],[sx/2,1.25,sz/2]);add('box',C.trim,[x,1.42,z],[sx/2,.08,sz/2]);}
+    for(const [x,z,w,d,h] of [[-35,-34,12,12,10],[34,-35,13,11,15],[-35,34,11,13,13],[35,34,12,12,9],[-18,-42,7,5,8],[18,-43,8,4,11],[-43,-5,4,10,7],[43,8,4,13,10],[-26,3,7,8,2.4],[27,16,8,6,2.2],[-8,-31,10,5,2.8],[10,32,12,5,2.5]]){add('box',C.wall,[x,h/2,z],[w/2,h/2,d/2]);add('box',C.trim,[x,h+.12,z],[(w+.18)/2,.13,(d+.18)/2]);for(let y=1.5;y<h-1;y+=2.6)for(const side of [-1,1])add('box',C.glass,[x+side*(w/2+.045),y,z],[.04,.52,.33]);if(h>8)add('box',C.cyan,[x,h+.45,z],[.7,.14,.7]);}
+    for(let i=0;i<38;i++){const a=i/38*Math.PI*2,r=76+(i%3)*8,h=16+(i*17%27),x=Math.sin(a)*r,z=Math.cos(a)*r;add('box',i%4===0?C.glass:C.wall,[x,h/2-3,z],[5+(i%4),h/2,5+(i%3)]);if(i%4===0)add('box',C.cyan,[x,h-2,z],[.12,1,.12]);}
+    const hero={x:0,y:0,z:24},pickups=[{x:-25,z:12,active:true},{x:23,z:-8,active:true},{x:-4,z:-27,active:true}];
+    const drones=[0,1,2].map(i=>({x:-25+i*24,y:3.8,z:-4+i*8,bx:-25+i*24,bz:-4+i*8,phase:i*2.1,disabled:0}));
+    function matrix(pos,s,rot=0){const c=Math.cos(rot),q=Math.sin(rot);return new Float32Array([c*s[0],0,-q*s[0],0,0,s[1],0,0,q*s[2],0,c*s[2],0,pos[0],pos[1],pos[2],1]);}
+    function perspective(f,a,n,fz){const t=1/Math.tan(f/2),nf=1/(n-fz);return new Float32Array([t/a,0,0,0,0,t,0,0,0,0,(fz+n)*nf,-1,0,0,2*fz*n*nf,0]);}
+    function view(eye,target){let z=eye.map((v,i)=>v-target[i]),l=Math.hypot(...z);z=z.map(v=>v/l);let x=[z[2],0,-z[0]];l=Math.hypot(...x);x=x.map(v=>v/l);const y=[z[1]*x[2]-z[2]*x[1],z[2]*x[0]-z[0]*x[2],z[0]*x[1]-z[1]*x[0]];return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-x.reduce((s,v,i)=>s+v*eye[i],0),-y.reduce((s,v,i)=>s+v*eye[i],0),-z.reduce((s,v,i)=>s+v*eye[i],0),1]);}
+    function mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+    function draw(shape,color,pos,scale,rot=0){const g=geo[shape];gl.bindBuffer(gl.ARRAY_BUFFER,g.vb);gl.enableVertexAttribArray(loc.p);gl.vertexAttribPointer(loc.p,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,g.nb);gl.enableVertexAttribArray(loc.n);gl.vertexAttribPointer(loc.n,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.ib);gl.uniformMatrix4fv(loc.model,false,matrix(pos,scale,rot));gl.uniform3fv(loc.tint,color);gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);}
+    const keys=new Set(),overlay=document.querySelector('#overlay'),button=document.querySelector('#start'),title=document.querySelector('#title'),message=document.querySelector('#message'),healthEl=document.querySelector('#health'),countEl=document.querySelector('#count'),pulseEl=document.querySelector('#pulseStatus b'),toast=document.querySelector('#toast');
+    for(let i=0;i<3;i++){const h=document.createElement('i');h.className='heart';healthEl.append(h);}
+    let running=false,done=false,yaw=0,pitch=.2,vy=0,grounded=true,collected=0,health=3,cooldown=0,invulnerable=0,pulseTime=0,toastTimer=0,last=performance.now();
+    function notify(t){toast.textContent=t;toast.style.opacity='1';toastTimer=2;}
+    function start(){if(done){location.reload();return;}running=true;overlay.style.display='none';canvas.requestPointerLock?.();}
+    button.addEventListener('click',start);
+    document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==canvas&&running&&!done){running=false;overlay.style.display='grid';title.innerHTML='Missão<br><em>pausada.</em>';message.textContent='Clique para retomar sua infiltração no Distrito Zero.';button.textContent='RETOMAR MISSÃO';}});
+    document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas){yaw-=e.movementX*.0022;pitch=Math.max(-.05,Math.min(.62,pitch+e.movementY*.0015));}});
+    function pulse(){if(cooldown>0)return;cooldown=4.5;pulseTime=.65;for(const d of drones)if(Math.hypot(hero.x-d.x,hero.z-d.z)<10)d.disabled=4;}
+    document.addEventListener('keydown',e=>{keys.add(e.code);if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();if(e.code==='Space'&&!e.repeat){pulse();if(grounded){vy=9.4;grounded=false;}}});
+    document.addEventListener('keyup',e=>keys.delete(e.code));window.addEventListener('blur',()=>keys.clear());
+    function finish(win){if(done)return;done=true;running=false;document.exitPointerLock?.();overlay.style.display='grid';document.querySelector('.eyebrow').textContent=win?'MISSÃO CONCLUÍDA':'SINAL PERDIDO';title.innerHTML=win?'Distrito<br><em>seguro.</em>':'Você foi<br><em>derrubado.</em>';message.textContent=win?'Os dados estão protegidos. A cidade ainda tem uma chance — por enquanto.':'Os drones dominaram o telhado. Reorganize-se e tente novamente.';button.textContent='JOGAR NOVAMENTE';}
+    function frame(now){requestAnimationFrame(frame);const dt=Math.min((now-last)/1000,.05),time=now/1000;last=now;
+      if(running){const fx=Math.sin(yaw),fz=Math.cos(yaw),rx=fz,rz=-fx;let mx=0,mz=0;if(keys.has('KeyW')||keys.has('ArrowUp')){mx+=fx;mz+=fz;}if(keys.has('KeyS')||keys.has('ArrowDown')){mx-=fx;mz-=fz;}if(keys.has('KeyD')||keys.has('ArrowRight')){mx+=rx;mz+=rz;}if(keys.has('KeyA')||keys.has('ArrowLeft')){mx-=rx;mz-=rz;}const length=Math.hypot(mx,mz)||1,speed=keys.has('ShiftLeft')||keys.has('ShiftRight')?10.4:7.2;hero.x=Math.max(-43,Math.min(43,hero.x+mx/length*speed*dt));hero.z=Math.max(-43,Math.min(43,hero.z+mz/length*speed*dt));const glide=(keys.has('ShiftLeft')||keys.has('ShiftRight'))&&!grounded;vy-=(glide?8:23)*dt;hero.y=Math.max(0,hero.y+vy*dt);if(hero.y===0){vy=0;grounded=true;}
+        for(const p of pickups)if(p.active&&Math.hypot(hero.x-p.x,hero.z-p.z)<2.1){p.active=false;collected++;countEl.textContent=`${collected} / 3`;notify(collected===3?'PONTO DE EXTRAÇÃO DESBLOQUEADO':'FRAGMENTO DE DADOS RECUPERADO');}
+        for(const d of drones){d.disabled=Math.max(0,d.disabled-dt);const chase=Math.hypot(hero.x-d.bx,hero.z-d.bz)<15&&d.disabled===0,tx=chase?hero.x:d.bx+Math.sin(time*.7+d.phase)*6,tz=chase?hero.z:d.bz+Math.cos(time*.65+d.phase)*6;d.x+=(tx-d.x)*Math.min(1,1.5*dt);d.z+=(tz-d.z)*Math.min(1,1.5*dt);d.y=3.6+Math.sin(time*2+d.phase)*.45;if(!d.disabled&&Math.hypot(hero.x-d.x,hero.z-d.z)<1.6&&hero.y<2&&invulnerable<=0){health--;invulnerable=1.5;healthEl.children[health].classList.add('off');hero.x=Math.max(-42,Math.min(42,hero.x+(hero.x-d.x)*.8));hero.z=Math.max(-42,Math.min(42,hero.z+(hero.z-d.z)*.8));notify('ATINGIDO — CUIDADO');if(health<=0)finish(false);}}
+        if(collected===3&&Math.hypot(hero.x,hero.z+40)<3.1)finish(true);cooldown=Math.max(0,cooldown-dt);invulnerable=Math.max(0,invulnerable-dt);pulseTime=Math.max(0,pulseTime-dt);pulseEl.textContent=cooldown>0?`${cooldown.toFixed(1)}s`:'PRONTO';
+      }
+      if(toastTimer>0&&((toastTimer-=dt)<=0))toast.style.opacity='0';
+      const hor=Math.cos(pitch)*10.5,eye=[hero.x-Math.sin(yaw)*hor,hero.y+2.6+Math.sin(pitch)*10.5,hero.z-Math.cos(yaw)*hor],target=[hero.x,hero.y+1.25,hero.z];
+      gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(loc.vp,false,mul(perspective(Math.PI/3,canvas.width/canvas.height,.1,220),view(eye,target)));gl.uniform3fv(loc.camera,eye);
+      for(const o of objects)draw(o.shape,o.color,o.pos,o.scale,o.rot);
+      draw('sphere',C.hero,[hero.x,hero.y+1.13,hero.z],[.43,.67,.34],yaw);draw('sphere',C.hood,[hero.x,hero.y+1.96,hero.z],[.34,.4,.32],yaw);
+      draw('box',C.cyan,[hero.x,hero.y+1.96,hero.z-.29],[.045,.035,.025]);draw('box',C.cyan,[hero.x+.11,hero.y+1.96,hero.z-.27],[.035,.035,.025]);draw('box',C.hero,[hero.x,hero.y+.78,hero.z+.45],[.72,.92,.13],yaw);
+      for(const p of pickups)if(p.active){const bob=1.25+Math.sin(time*2+p.x)*.18;draw('sphere',C.cyan,[p.x,bob,p.z],[.48,.48,.48],time);draw('ring',C.cyan,[p.x,bob,p.z],[.78,.78,.78],Math.PI/2);}
+      draw('ring',collected===3?C.cyan:C.trim,[0,.15,-40],[2.4,2.4,2.4],Math.PI/2);
+      for(const d of drones){if(d.disabled>0&&Math.floor(time*12)%2)continue;draw('sphere',C.trim,[d.x,d.y,d.z],[.72,.43,.58],time);draw('sphere',C.red,[d.x,d.y-.04,d.z-.55],[.17,.17,.08]);draw('ring',C.trim,[d.x,d.y,d.z],[.85,.85,.85],Math.PI/2);}
+    }
+    function resize(){const dpr=Math.min(devicePixelRatio||1,1.7);canvas.width=Math.floor(innerWidth*dpr);canvas.height=Math.floor(innerHeight*dpr);}
+    window.addEventListener('resize',resize);resize();requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
